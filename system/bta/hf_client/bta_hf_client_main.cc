@@ -617,7 +617,7 @@ tBTA_HF_CLIENT_CB* bta_hf_client_take_over_unconnected_cb(const RawAddress& bd_a
             client_cb->state, bd_addr);
   alarm_cancel(client_cb->collision_timer);
   if (client_cb->p_disc_db) {
-    if (!get_legacy_stack_sdp_api()->service.SDP_CancelServiceSearch(client_cb->p_disc_db)) {
+    if (!get_legacy_stack_sdp_api()->SDP_CancelServiceSearch(client_cb->p_disc_db)) {
       log::warn("Unable to cancel SDP service discovery peer:{}", bd_addr);
     }
     osi_free_and_reset((void**)&client_cb->p_disc_db);
