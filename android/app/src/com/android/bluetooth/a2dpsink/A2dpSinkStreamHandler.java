@@ -31,6 +31,7 @@ import android.util.Log;
 import com.android.bluetooth.R;
 import com.android.bluetooth.Util;
 import com.android.bluetooth.btservice.AdapterService;
+import com.android.internal.annotations.VisibleForTesting;
 
 /**
  * Bluetooth A2DP SINK Streaming Handler.
@@ -66,6 +67,10 @@ public class A2dpSinkStreamHandler extends Handler {
     public static final int DISCONNECT = 6; // Remote device was disconnected
     public static final int AUDIO_FOCUS_CHANGE = 7; // Audio focus callback with associated change
     public static final int REQUEST_FOCUS = 8; // Request focus when the media service is active
+    // Give back the transient focus taken for a stream the remote started without playing media
+    @VisibleForTesting static final int RELEASE_TRANSIENT_FOCUS = 9;
+    // Streams stop and restart around each sound of an alert; don't hand focus back in between
+    private static final long RELEASE_TRANSIENT_FOCUS_DELAY_MS = 1500;
 
     // Used to indicate focus lost
     private static final int STATE_FOCUS_LOST = 0;
@@ -124,6 +129,7 @@ public class A2dpSinkStreamHandler extends Handler {
     boolean isPlaying() {
         return (mStreamAvailable
                 && (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN
+                        || mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                         || mAudioFocus == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK));
     }
 
@@ -153,12 +159,30 @@ public class A2dpSinkStreamHandler extends Handler {
         switch (message.what) {
             case SRC_STR_START -> {
                 mStreamAvailable = true;
-                if (isTvDevice() || shouldRequestFocus()) {
+                removeMessages(RELEASE_TRANSIENT_FOCUS);
+                if (isTvDevice()) {
                     requestAudioFocusIfNone();
+                } else if (shouldRequestFocus()) {
+                    // The remote streams without (yet) playing media: an app's alert or prompt.
+                    // Take focus only for the stream, so the local source pauses and resumes
+                    // after it. Playback the remote reports as PLAYING upgrades to full focus.
+                    requestTransientAudioFocusIfNone();
                 }
             }
-            // Audio stream has stopped, maintain focus but stop avrcp updates.
-            case SRC_STR_STOP -> {}
+            // Audio stream has stopped, maintain focus but stop avrcp updates. Transient focus
+            // taken for the stream is handed back once the stream stays stopped.
+            case SRC_STR_STOP -> {
+                if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+                    sendEmptyMessageDelayed(
+                            RELEASE_TRANSIENT_FOCUS, RELEASE_TRANSIENT_FOCUS_DELAY_MS);
+                }
+            }
+            case RELEASE_TRANSIENT_FOCUS -> {
+                if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+                    Log.i(TAG, "Remote stream ended, releasing transient audio focus");
+                    abandonAudioFocus();
+                }
+            }
             // Local play command, gain focus and start avrcp updates.
             case SNK_PLAY -> requestAudioFocusIfNone();
             // Local pause command, maintain focus but stop avrcp updates.
@@ -189,6 +213,12 @@ public class A2dpSinkStreamHandler extends Handler {
                 switch (mAudioFocus) {
                     // Begin playing audio
                     case AudioManager.AUDIOFOCUS_GAIN -> startFluorideStreaming();
+
+                    // Play a remote alert, without becoming the media key target.
+                    case AudioManager.AUDIOFOCUS_GAIN_TRANSIENT -> {
+                        mNativeInterface.informAudioFocusState(STATE_FOCUS_GRANTED);
+                        mNativeInterface.informAudioTrackGain(1.0f);
+                    }
 
                     // Make the volume duck.
                     case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -231,12 +261,24 @@ public class A2dpSinkStreamHandler extends Handler {
     /** Utility functions. */
     private void requestAudioFocusIfNone() {
         Log.d(TAG, "requestAudioFocusIfNone()");
+        removeMessages(RELEASE_TRANSIENT_FOCUS);
         if (mAudioFocus != AudioManager.AUDIOFOCUS_GAIN) {
-            requestAudioFocus();
+            requestAudioFocus(); // also upgrades transient focus
+        }
+    }
+
+    private void requestTransientAudioFocusIfNone() {
+        Log.d(TAG, "requestTransientAudioFocusIfNone()");
+        if (mAudioFocus == AudioManager.AUDIOFOCUS_NONE) {
+            requestAudioFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
         }
     }
 
     private synchronized int requestAudioFocus() {
+        return requestAudioFocus(AudioManager.AUDIOFOCUS_GAIN);
+    }
+
+    private synchronized int requestAudioFocus(int focusGain) {
         Log.d(TAG, "requestAudioFocus()");
         // Bluetooth A2DP may carry Music, Audio Books, Navigation, or other sounds so mark content
         // type unknown.
@@ -247,14 +289,14 @@ public class A2dpSinkStreamHandler extends Handler {
                         .build();
         // Bluetooth ducking is handled at the native layer at the request of AudioManager.
         AudioFocusRequest focusRequest =
-                new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                new AudioFocusRequest.Builder(focusGain)
                         .setAudioAttributes(streamAttributes)
                         .setOnAudioFocusChangeListener(mAudioFocusListener, this)
                         .build();
         int focusRequestStatus = mAudioManager.requestAudioFocus(focusRequest);
         // If the request is granted begin streaming immediately and schedule an upgrade.
         if (focusRequestStatus == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            mAudioFocus = AudioManager.AUDIOFOCUS_GAIN;
+            mAudioFocus = focusGain;
             final Message a2dpSinkStreamHandlerMessage =
                     A2dpSinkStreamHandler.this.obtainMessage(AUDIO_FOCUS_CHANGE, mAudioFocus);
             A2dpSinkStreamHandler.this.sendMessageAtFrontOfQueue(a2dpSinkStreamHandlerMessage);

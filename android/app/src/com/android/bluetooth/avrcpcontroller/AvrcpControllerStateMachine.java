@@ -681,9 +681,12 @@ class AvrcpControllerStateMachine extends StateMachine {
                         return true;
                     }
 
+                    // Transient focus only covers an alert the phone streamed; media it now
+                    // reports as playing gets full focus like any other source.
                     if (mAddressedPlayer.getPlaybackState().getState()
                                     == PlaybackStateCompat.STATE_PLAYING
-                            && focusState == AudioManager.AUDIOFOCUS_NONE) {
+                            && (focusState == AudioManager.AUDIOFOCUS_NONE
+                                    || focusState == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)) {
                         if (shouldRequestFocus()) {
                             mSessionCallbacks.onPrepare();
                         } else {
