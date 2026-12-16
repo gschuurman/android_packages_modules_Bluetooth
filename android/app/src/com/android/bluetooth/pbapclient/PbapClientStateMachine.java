@@ -322,40 +322,40 @@ class PbapClientStateMachine extends StateMachine {
 
     /** Notify this device state machine of a newly added device account */
     private void onPbapClientStorageReady() {
-        obtainMessage(MSG_STORAGE_READY).sendToTarget();
+        sendMessage(MSG_STORAGE_READY);
     }
 
     /** Notify this device state machine of a newly added device account */
     private void onPbapClientAccountAdded() {
-        obtainMessage(MSG_ACCOUNT_ADDED).sendToTarget();
+        sendMessage(MSG_ACCOUNT_ADDED);
     }
 
     /** Notify this device state machine of that its device account was removed */
     private void onPbapClientAccountRemoved() {
-        obtainMessage(MSG_ACCOUNT_REMOVED).sendToTarget();
+        sendMessage(MSG_ACCOUNT_REMOVED);
     }
 
     /** Notify this device state machine of downloaded metadata from our OBEX client */
     private void onPhonebookMetadataReceived(PbapPhonebookMetadata metadata) {
-        obtainMessage(MSG_PHONEBOOK_METADATA_RECEIVED, metadata).sendToTarget();
+        sendMessage(MSG_PHONEBOOK_METADATA_RECEIVED, metadata);
     }
 
     /** Notify this device state machine that a download metadata request failed */
     private void onPhonebookMetadataDownloadFailed(String phonebook) {
         PbapPhonebookMetadata emptyMetadata =
                 new PbapPhonebookMetadata(phonebook, 0, null, null, null);
-        obtainMessage(MSG_PHONEBOOK_METADATA_RECEIVED, emptyMetadata).sendToTarget();
+        sendMessage(MSG_PHONEBOOK_METADATA_RECEIVED, emptyMetadata);
     }
 
     /** Notify this device state machine of downloaded contacts from our OBEX client */
     private void onPhonebookContactsReceived(PbapPhonebook contacts) {
-        obtainMessage(MSG_PHONEBOOK_CONTACTS_RECEIVED, contacts).sendToTarget();
+        sendMessage(MSG_PHONEBOOK_CONTACTS_RECEIVED, contacts);
     }
 
     /** Notify this device state machine that a download contacts request failed */
     private void onPhonebookContactsDownloadFailed(String phonebook) {
         PbapPhonebook emptyContacts = new PbapPhonebook(phonebook);
-        obtainMessage(MSG_PHONEBOOK_CONTACTS_RECEIVED, emptyContacts).sendToTarget();
+        sendMessage(MSG_PHONEBOOK_CONTACTS_RECEIVED, emptyContacts);
     }
 
     /** Get the current connection state */
@@ -1000,9 +1000,9 @@ class PbapClientStateMachine extends StateMachine {
         public void onConnectionStateChanged(int oldState, int newState) {
             info("Obex client connection state changed: " + oldState + " -> " + newState);
             if (newState == STATE_DISCONNECTED) {
-                obtainMessage(MSG_OBEX_CLIENT_DISCONNECTED).sendToTarget();
+                sendMessage(MSG_OBEX_CLIENT_DISCONNECTED);
             } else if (newState == STATE_CONNECTED) {
-                obtainMessage(MSG_OBEX_CLIENT_CONNECTED).sendToTarget();
+                sendMessage(MSG_OBEX_CLIENT_CONNECTED);
             }
         }
 
