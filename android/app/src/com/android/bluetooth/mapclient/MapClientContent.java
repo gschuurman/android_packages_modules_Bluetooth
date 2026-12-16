@@ -247,10 +247,20 @@ class MapClientContent {
             return;
         }
 
-        switch (message.getType()) {
-            case MMS -> storeMms(message, handle, timestamp, seen);
-            case SMS_CDMA, SMS_GSM -> storeSms(message, handle, timestamp, seen);
-            default -> debug("Request to store unsupported message type: " + message.getType());
+        // The telephony provider can fail while it is still starting (seen at boot on a
+        // headless-system-user head unit: SQLITE_CANTOPEN on mmssms.db from
+        // Threads.getOrCreateThreadId). An uncaught exception here kills the whole Bluetooth
+        // process, dropping music and calls; skip the message instead. It is fetched again on
+        // the next MAP connection.
+        try {
+            switch (message.getType()) {
+                case MMS -> storeMms(message, handle, timestamp, seen);
+                case SMS_CDMA, SMS_GSM -> storeSms(message, handle, timestamp, seen);
+                default ->
+                        debug("Request to store unsupported message type: " + message.getType());
+            }
+        } catch (RuntimeException e) {
+            Log.e(TAG, "storeMessage: could not store message, handle=" + handle, e);
         }
     }
 
