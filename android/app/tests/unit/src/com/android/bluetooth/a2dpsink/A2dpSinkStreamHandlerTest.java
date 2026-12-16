@@ -291,8 +291,9 @@ public class A2dpSinkStreamHandlerTest {
     }
 
     @Test
-    public void testRequestFocus_afterTransientFocus_upgradesToFullFocus() {
-        // Media the remote then reports as playing gets full focus (and becomes the source).
+    public void testRequestFocus_afterTransientFocus_upgradesAfterDelay() {
+        // Media the remote reports as playing keeps transient focus at first (an alert can be
+        // reported as playing too) and gets full focus once it keeps streaming.
         enableAutomaticFocusRequest();
         mStreamHandler.handleMessage(
                 mStreamHandler.obtainMessage(A2dpSinkStreamHandler.SRC_STR_START));
@@ -301,11 +302,39 @@ public class A2dpSinkStreamHandlerTest {
         mStreamHandler.handleMessage(
                 mStreamHandler.obtainMessage(A2dpSinkStreamHandler.REQUEST_FOCUS, true));
 
+        assertThat(mStreamHandler.getFocusState())
+                .isEqualTo(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+        assertThat(mStreamHandler.hasMessages(A2dpSinkStreamHandler.UPGRADE_TRANSIENT_FOCUS))
+                .isTrue();
+
+        mStreamHandler.handleMessage(
+                mStreamHandler.obtainMessage(A2dpSinkStreamHandler.UPGRADE_TRANSIENT_FOCUS));
+
         verify(mAudioManager)
                 .requestAudioFocus(
                         argThat(r -> r.getFocusGain() == AudioManager.AUDIOFOCUS_GAIN));
         TestUtils.waitForLooperToFinishScheduledTask(mHandlerThread.getLooper());
         assertThat(mStreamHandler.getFocusState()).isEqualTo(AudioManager.AUDIOFOCUS_GAIN);
+    }
+
+    @Test
+    public void testRequestFocus_alertEndsBeforeDelay_doesNotUpgrade() {
+        // A short alert the remote reports as playing hands focus back instead of upgrading.
+        enableAutomaticFocusRequest();
+        mStreamHandler.handleMessage(
+                mStreamHandler.obtainMessage(A2dpSinkStreamHandler.SRC_STR_START));
+        TestUtils.waitForLooperToFinishScheduledTask(mHandlerThread.getLooper());
+        mStreamHandler.handleMessage(
+                mStreamHandler.obtainMessage(A2dpSinkStreamHandler.REQUEST_FOCUS, true));
+
+        mStreamHandler.handleMessage(
+                mStreamHandler.obtainMessage(A2dpSinkStreamHandler.SRC_STR_STOP));
+
+        assertThat(mStreamHandler.hasMessages(A2dpSinkStreamHandler.UPGRADE_TRANSIENT_FOCUS))
+                .isFalse();
+        verify(mAudioManager, never())
+                .requestAudioFocus(
+                        argThat(r -> r.getFocusGain() == AudioManager.AUDIOFOCUS_GAIN));
     }
 
     @Test

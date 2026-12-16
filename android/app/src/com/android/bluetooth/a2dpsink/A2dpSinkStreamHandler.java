@@ -72,6 +72,13 @@ public class A2dpSinkStreamHandler extends Handler {
     // Streams stop and restart around each sound of an alert; don't hand focus back in between
     private static final long RELEASE_TRANSIENT_FOCUS_DELAY_MS = 1500;
 
+    // Playback the remote reports while streaming takes full focus (and becomes the media
+    // source) only once it has streamed this long: an app's alert can be reported as playing
+    // too, and must not stop the local source for good.
+    @VisibleForTesting static final int UPGRADE_TRANSIENT_FOCUS = 10;
+
+    @VisibleForTesting static final long UPGRADE_TRANSIENT_FOCUS_DELAY_MS = 8000;
+
     // Used to indicate focus lost
     private static final int STATE_FOCUS_LOST = 0;
     // Used to inform bluedroid that focus is granted
@@ -172,15 +179,24 @@ public class A2dpSinkStreamHandler extends Handler {
             // Audio stream has stopped, maintain focus but stop avrcp updates. Transient focus
             // taken for the stream is handed back once the stream stays stopped.
             case SRC_STR_STOP -> {
+                removeMessages(UPGRADE_TRANSIENT_FOCUS);
                 if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
                     sendEmptyMessageDelayed(
                             RELEASE_TRANSIENT_FOCUS, RELEASE_TRANSIENT_FOCUS_DELAY_MS);
                 }
             }
             case RELEASE_TRANSIENT_FOCUS -> {
+                removeMessages(UPGRADE_TRANSIENT_FOCUS);
                 if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
                     Log.i(TAG, "Remote stream ended, releasing transient audio focus");
                     abandonAudioFocus();
+                }
+            }
+            case UPGRADE_TRANSIENT_FOCUS -> {
+                if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                        && !hasMessages(RELEASE_TRANSIENT_FOCUS)) {
+                    Log.i(TAG, "Remote keeps playing, upgrading to full audio focus");
+                    requestAudioFocusIfNone();
                 }
             }
             // Local play command, gain focus and start avrcp updates.
@@ -190,13 +206,21 @@ public class A2dpSinkStreamHandler extends Handler {
             // Remote play command.
             case SRC_PLAY -> {
                 mStreamAvailable = true;
-                if (Util.isIotDevice(mAdapterService) || isTvDevice() || shouldRequestFocus()) {
+                if (Util.isIotDevice(mAdapterService) || isTvDevice()) {
                     requestAudioFocusIfNone();
+                } else if (shouldRequestFocus()) {
+                    requestFocusForRemotePlayback();
                 }
             }
             // Remote pause command, stop avrcp updates.
             case SRC_PAUSE -> mStreamAvailable = false;
-            case REQUEST_FOCUS -> requestAudioFocusIfNone();
+            case REQUEST_FOCUS -> {
+                if (shouldRequestFocus() && !isTvDevice()) {
+                    requestFocusForRemotePlayback();
+                } else {
+                    requestAudioFocusIfNone();
+                }
+            }
             // Remote device has disconnected, restore everything to default state.
             case DISCONNECT -> mStreamAvailable = false;
 
@@ -262,8 +286,25 @@ public class A2dpSinkStreamHandler extends Handler {
     private void requestAudioFocusIfNone() {
         Log.d(TAG, "requestAudioFocusIfNone()");
         removeMessages(RELEASE_TRANSIENT_FOCUS);
+        removeMessages(UPGRADE_TRANSIENT_FOCUS);
         if (mAudioFocus != AudioManager.AUDIOFOCUS_GAIN) {
             requestAudioFocus(); // also upgrades transient focus
+        }
+    }
+
+    /**
+     * Playback the remote started (it reports PLAYING): play it now with transient focus, and
+     * take full focus once it has kept streaming for UPGRADE_TRANSIENT_FOCUS_DELAY_MS.
+     */
+    private void requestFocusForRemotePlayback() {
+        if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN) {
+            return;
+        }
+        removeMessages(RELEASE_TRANSIENT_FOCUS);
+        requestTransientAudioFocusIfNone();
+        if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                && !hasMessages(UPGRADE_TRANSIENT_FOCUS)) {
+            sendEmptyMessageDelayed(UPGRADE_TRANSIENT_FOCUS, UPGRADE_TRANSIENT_FOCUS_DELAY_MS);
         }
     }
 
