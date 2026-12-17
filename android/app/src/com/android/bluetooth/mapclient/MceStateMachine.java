@@ -55,11 +55,15 @@ import android.bluetooth.BluetoothMapClient;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.BluetoothUuid;
 import android.bluetooth.SdpMasRecord;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.Message;
 import android.os.SystemProperties;
+import android.os.UserManager;
 import android.provider.Telephony;
 import android.telecom.PhoneAccount;
 import android.telephony.SmsManager;
@@ -111,6 +115,7 @@ class MceStateMachine extends StateMachine {
     // Set message status to read or deleted
     static final int MSG_SET_MESSAGE_STATUS = 2006;
     static final int MSG_SEARCH_OWN_NUMBER_TIMEOUT = 2007;
+    static final int MSG_USER_UNLOCKED = 2008;
 
     // SAVE_OUTBOUND_MESSAGES defaults to true to place the responsibility of managing content on
     // Bluetooth, to work with the default Car Messenger.  This may need to be set to false if the
@@ -172,6 +177,8 @@ class MceStateMachine extends StateMachine {
     private int mMostRecentState = STATE_DISCONNECTED;
     private MasClient mMasClient;
     private MapClientContent mDatabase;
+    // Registered while the message download waits for the user to be unlocked
+    private BroadcastReceiver mUserUnlockedReceiver;
 
     private final Object mLock = new Object();
 
@@ -284,9 +291,40 @@ class MceStateMachine extends StateMachine {
 
     @Override
     protected void onQuitting() {
+        unregisterUserUnlockedReceiver();
         if (mService != null) {
             mService.cleanupDevice(mDevice, this);
         }
+    }
+
+    private void registerUserUnlockedReceiver(UserManager userManager) {
+        if (mUserUnlockedReceiver != null) {
+            return;
+        }
+        mUserUnlockedReceiver =
+                new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        if (Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) {
+                            sendMessage(MSG_USER_UNLOCKED);
+                        }
+                    }
+                };
+        IntentFilter filter = new IntentFilter(Intent.ACTION_USER_UNLOCKED);
+        filter.setPriority(IntentFilter.SYSTEM_HIGH_PRIORITY);
+        mService.registerReceiver(mUserUnlockedReceiver, filter);
+        // The user may have been unlocked between the check and the registration
+        if (userManager.isUserUnlocked()) {
+            sendMessage(MSG_USER_UNLOCKED);
+        }
+    }
+
+    private void unregisterUserUnlockedReceiver() {
+        if (mUserUnlockedReceiver == null) {
+            return;
+        }
+        mService.unregisterReceiver(mUserUnlockedReceiver);
+        mUserUnlockedReceiver = null;
     }
 
     private void onConnectionStateChanged(int prevState, int state) {
@@ -783,6 +821,12 @@ class MceStateMachine extends StateMachine {
                     // of existing messages from MSE).
                     notificationRegistrationAndStartDownloadMessages();
                 }
+                case MSG_USER_UNLOCKED -> {
+                    if (mUserUnlockedReceiver != null) {
+                        unregisterUserUnlockedReceiver();
+                        notificationRegistrationAndStartDownloadMessages();
+                    }
+                }
                 default -> {
                     Log.w(
                             TAG,
@@ -797,6 +841,7 @@ class MceStateMachine extends StateMachine {
 
         @Override
         public void exit() {
+            unregisterUserUnlockedReceiver();
             mDatabase.cleanUp();
             mDatabase = null;
             mPreviousState = STATE_CONNECTED;
@@ -943,6 +988,17 @@ class MceStateMachine extends StateMachine {
          * downloading existing messages of off MSE.
          */
         private void notificationRegistrationAndStartDownloadMessages() {
+            // Messages are stored in the telephony provider, whose database lives in credential
+            // encrypted storage. The Bluetooth stack runs before the user is unlocked (at boot the
+            // phone connects right away), and storing then fails with SQLITE_CANTOPEN. Like the
+            // PBAP client's account manager, wait for ACTION_USER_UNLOCKED: neither register for
+            // new message events nor download existing messages before that.
+            UserManager userManager = mService.getSystemService(UserManager.class);
+            if (userManager != null && !userManager.isUserUnlocked()) {
+                Log.i(TAG, mDevice + "[Connected]: User locked, wait for unlock to get messages");
+                registerUserUnlockedReceiver(userManager);
+                return;
+            }
             Log.i(TAG, mDevice + "[Connected]: Queue Message downloads");
             mMasClient.makeRequest(new RequestSetNotificationRegistration(true));
             sendMessage(MSG_GET_MESSAGE_LISTING, FOLDER_SENT);
@@ -1237,6 +1293,7 @@ class MceStateMachine extends StateMachine {
             case MSG_GET_LISTING -> "MSG_GET_LISTING";
             case MSG_GET_MESSAGE_LISTING -> "MSG_GET_MESSAGE_LISTING";
             case MSG_SET_MESSAGE_STATUS -> "MSG_SET_MESSAGE_STATUS";
+            case MSG_USER_UNLOCKED -> "MSG_USER_UNLOCKED";
             case MSG_CONNECT -> "MSG_CONNECT";
             case MSG_DISCONNECT -> "MSG_DISCONNECT";
             case MSG_CONNECTING_TIMEOUT -> "MSG_CONNECTING_TIMEOUT";

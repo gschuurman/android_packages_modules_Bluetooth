@@ -30,6 +30,7 @@ import static androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra;
 import static androidx.test.espresso.intent.matcher.IntentMatchers.hasPackage;
 
 import static com.android.bluetooth.TestUtils.getTestDevice;
+import static com.android.bluetooth.TestUtils.mockGetSystemService;
 
 import static com.google.common.truth.Truth.assertThat;
 
@@ -64,6 +65,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.UserManager;
 import android.platform.test.annotations.EnableFlags;
 import android.platform.test.flag.junit.SetFlagsRule;
 import android.provider.Telephony.Sms;
@@ -460,6 +462,32 @@ public class MapClientStateMachineTest {
                                 .hasMessages(MceStateMachine.MSG_SEARCH_OWN_NUMBER_TIMEOUT))
                 .isFalse();
         testGetOwnNumber_assertNextStageStarted(true);
+    }
+
+    /**
+     * Preconditions: - See {@link testGetOwnNumber_setup}, with the user still locked.
+     *
+     * <p>Actions: - Complete the own number search, then unlock the user.
+     *
+     * <p>Outcome: - Neither notification registration nor message download start while the user
+     * is locked (the telephony provider can't store messages yet); both start once {@code
+     * MSG_USER_UNLOCKED} arrives, and the unlock receiver is unregistered.
+     */
+    @Test
+    public void testGetOwnNumberCompleted_userLocked_waitsForUnlock() {
+        UserManager userManager = mockGetSystemService(mService, UserManager.class);
+        doReturn(false).when(userManager).isUserUnlocked();
+        testGetOwnNumber_setup();
+
+        sendAndDispatchMessage(
+                MceStateMachine.MSG_MAS_REQUEST_COMPLETED, mRequestOwnNumberCompletedWithNumber);
+        testGetOwnNumber_assertNextStageStarted(false);
+        verify(mService).registerReceiver(any(BroadcastReceiver.class), any(IntentFilter.class));
+
+        doReturn(true).when(userManager).isUserUnlocked();
+        sendAndDispatchMessage(MceStateMachine.MSG_USER_UNLOCKED);
+        testGetOwnNumber_assertNextStageStarted(true);
+        verify(mService).unregisterReceiver(any(BroadcastReceiver.class));
     }
 
     /**
