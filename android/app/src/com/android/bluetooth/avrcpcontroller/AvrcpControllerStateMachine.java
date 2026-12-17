@@ -682,18 +682,33 @@ class AvrcpControllerStateMachine extends StateMachine {
                     }
 
                     // Transient focus only covers an alert the phone streamed; media it now
-                    // reports as playing gets full focus like any other source.
-                    if (mAddressedPlayer.getPlaybackState().getState()
-                                    == PlaybackStateCompat.STATE_PLAYING
+                    // reports as playing gets full focus once it keeps playing.
+                    boolean playing =
+                            mAddressedPlayer.getPlaybackState().getState()
+                                    == PlaybackStateCompat.STATE_PLAYING;
+                    if (playing
                             && (focusState == AudioManager.AUDIOFOCUS_NONE
                                     || focusState == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)) {
                         if (shouldRequestFocus()) {
-                            mSessionCallbacks.onPrepare();
+                            mAdapterService
+                                    .getA2dpSinkService()
+                                    .ifPresent(
+                                            a2dpSink ->
+                                                    a2dpSink.onRemotePlayStatusChanged(
+                                                            mDevice, true));
                         } else {
                             sendMessage(
                                     MSG_AVRCP_PASSTHRU,
                                     AvrcpControllerService.PASS_THRU_CMD_ID_PAUSE);
                         }
+                    } else if (!playing && focusState == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+                        // Stopped before it got full focus: a prompt reported as playing.
+                        mAdapterService
+                                .getA2dpSinkService()
+                                .ifPresent(
+                                        a2dpSink ->
+                                                a2dpSink.onRemotePlayStatusChanged(
+                                                        mDevice, false));
                     }
                 }
                 case MESSAGE_PROCESS_PLAY_POS_CHANGED -> {

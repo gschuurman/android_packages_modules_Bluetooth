@@ -1506,7 +1506,7 @@ public class AvrcpControllerStateMachineTest {
                         eq(mTestAddress),
                         eq(AvrcpControllerService.PASS_THRU_CMD_ID_PAUSE),
                         eq(KEY_DOWN));
-        verify(mA2dpSinkService, never()).requestAudioFocus(mDevice, true);
+        verify(mA2dpSinkService, never()).onRemotePlayStatusChanged(mDevice, true);
     }
 
     /** Test playback requests focus while nothing is playing music. */
@@ -1519,7 +1519,20 @@ public class AvrcpControllerStateMachineTest {
                 AvrcpControllerStateMachine.MESSAGE_PROCESS_PLAY_STATUS_CHANGED,
                 PlaybackStateCompat.STATE_PLAYING);
         TestUtils.waitForLooperToFinishScheduledTask(mAvrcpStateMachine.getHandler().getLooper());
-        verify(mA2dpSinkService).requestAudioFocus(mDevice, true);
+        verify(mA2dpSinkService).onRemotePlayStatusChanged(mDevice, true);
+        verify(mA2dpSinkService, never()).requestAudioFocus(mDevice, true);
+    }
+
+    /** Test the remote pausing while its playback has transient focus is passed on. */
+    @Test
+    public void testPauseWhileTransientFocus() {
+        doReturn(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).when(mA2dpSinkService).getFocusState();
+        setUpConnectedState(true, true);
+        mAvrcpStateMachine.sendMessage(
+                AvrcpControllerStateMachine.MESSAGE_PROCESS_PLAY_STATUS_CHANGED,
+                PlaybackStateCompat.STATE_PAUSED);
+        TestUtils.waitForLooperToFinishScheduledTask(mAvrcpStateMachine.getHandler().getLooper());
+        verify(mA2dpSinkService).onRemotePlayStatusChanged(mDevice, false);
     }
 
     /**
@@ -1541,7 +1554,7 @@ public class AvrcpControllerStateMachineTest {
                         eq(mTestAddress),
                         eq(AvrcpControllerService.PASS_THRU_CMD_ID_PAUSE),
                         eq(KEY_DOWN));
-        verify(mA2dpSinkService, never()).requestAudioFocus(mDevice, true);
+        verify(mA2dpSinkService, never()).onRemotePlayStatusChanged(mDevice, true);
     }
 
     /**
@@ -1563,7 +1576,7 @@ public class AvrcpControllerStateMachineTest {
                         eq(mTestAddress),
                         eq(AvrcpControllerService.PASS_THRU_CMD_ID_PAUSE),
                         eq(KEY_DOWN));
-        verify(mA2dpSinkService, never()).requestAudioFocus(mDevice, true);
+        verify(mA2dpSinkService, never()).onRemotePlayStatusChanged(mDevice, true);
     }
 
     /** Test that isActive() reports the proper value when we're active */
@@ -1762,7 +1775,7 @@ public class AvrcpControllerStateMachineTest {
                         eq(mTestAddress),
                         eq(AvrcpControllerService.PASS_THRU_CMD_ID_PAUSE),
                         eq(KEY_DOWN));
-        verify(mA2dpSinkService, never()).requestAudioFocus(mDevice, true);
+        verify(mA2dpSinkService, never()).onRemotePlayStatusChanged(mDevice, true);
 
         BluetoothMediaBrowserService mediaBrowserService =
                 BluetoothMediaBrowserService.getInstance();

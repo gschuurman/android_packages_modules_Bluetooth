@@ -72,12 +72,12 @@ public class A2dpSinkStreamHandler extends Handler {
     // Streams stop and restart around each sound of an alert; don't hand focus back in between
     private static final long RELEASE_TRANSIENT_FOCUS_DELAY_MS = 1500;
 
-    // Playback the remote reports while streaming takes full focus (and becomes the media
-    // source) only once it has streamed this long: an app's alert can be reported as playing
-    // too, and must not stop the local source for good.
+    // Playback the remote reports takes full focus (and becomes the media source) only once it
+    // has kept playing this long: a phone reports its navigation prompts as playing too, and
+    // those must not stop the local source for good. Until then it plays with transient focus.
     @VisibleForTesting static final int UPGRADE_TRANSIENT_FOCUS = 10;
 
-    @VisibleForTesting static final long UPGRADE_TRANSIENT_FOCUS_DELAY_MS = 8000;
+    @VisibleForTesting static final long UPGRADE_TRANSIENT_FOCUS_DELAY_MS = 5000;
 
     // Used to indicate focus lost
     private static final int STATE_FOCUS_LOST = 0;
@@ -127,6 +127,11 @@ public class A2dpSinkStreamHandler extends Handler {
 
     void requestAudioFocus(boolean request) {
         obtainMessage(REQUEST_FOCUS, request).sendToTarget();
+    }
+
+    /** The remote reports whether it is playing media (AVRCP play status). */
+    void onRemotePlayStatusChanged(boolean playing) {
+        sendEmptyMessage(playing ? SRC_PLAY : SRC_PAUSE);
     }
 
     int getFocusState() {
@@ -212,15 +217,14 @@ public class A2dpSinkStreamHandler extends Handler {
                     requestFocusForRemotePlayback();
                 }
             }
-            // Remote pause command, stop avrcp updates.
-            case SRC_PAUSE -> mStreamAvailable = false;
-            case REQUEST_FOCUS -> {
-                if (shouldRequestFocus() && !isTvDevice()) {
-                    requestFocusForRemotePlayback();
-                } else {
-                    requestAudioFocusIfNone();
-                }
+            // Remote pause command, stop avrcp updates. Playback that stops before it got full
+            // focus was a prompt: keep the transient focus until the stream ends.
+            case SRC_PAUSE -> {
+                mStreamAvailable = false;
+                removeMessages(UPGRADE_TRANSIENT_FOCUS);
             }
+            // Local play request (play, skip, prepare from the media session): full focus now.
+            case REQUEST_FOCUS -> requestAudioFocusIfNone();
             // Remote device has disconnected, restore everything to default state.
             case DISCONNECT -> mStreamAvailable = false;
 
@@ -294,7 +298,7 @@ public class A2dpSinkStreamHandler extends Handler {
 
     /**
      * Playback the remote started (it reports PLAYING): play it now with transient focus, and
-     * take full focus once it has kept streaming for UPGRADE_TRANSIENT_FOCUS_DELAY_MS.
+     * take full focus once it has kept playing for UPGRADE_TRANSIENT_FOCUS_DELAY_MS.
      */
     private void requestFocusForRemotePlayback() {
         if (mAudioFocus == AudioManager.AUDIOFOCUS_GAIN) {

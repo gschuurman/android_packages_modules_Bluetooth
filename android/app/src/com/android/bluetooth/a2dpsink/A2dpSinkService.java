@@ -225,6 +225,23 @@ public class A2dpSinkService extends ConnectableProfile {
     }
 
     /**
+     * The remote device reports whether it is playing media (AVRCP play status). Playback it
+     * starts plays with transient focus first, see {@link A2dpSinkStreamHandler}.
+     */
+    public void onRemotePlayStatusChanged(BluetoothDevice device, boolean playing) {
+        Log.i(TAG, "onRemotePlayStatusChanged(device=" + device + ", playing=" + playing + ")");
+
+        if (Flags.mediaAudioServer()) {
+            Log.w(TAG, "MediaAudioServer owns focus requests, not A2DP");
+            return;
+        }
+
+        synchronized (mStreamHandlerLock) {
+            mA2dpSinkStreamHandler.onRemotePlayStatusChanged(playing);
+        }
+    }
+
+    /**
      * Get the current Bluetooth Audio focus state
      *
      * @return AudioManager.AUDIOFOCUS_* states on success, or AudioManager.ERROR on error
